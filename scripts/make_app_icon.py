@@ -45,6 +45,6 @@ def write_png(path: Path) -> None:
 
 
 if __name__ == "__main__":
-    out = Path(__file__).resolve().parents[1] / "FlappyBird/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+    out = Path(__file__).resolve().parents[1] / "SloppyHop/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
     write_png(out)
     print(out)
