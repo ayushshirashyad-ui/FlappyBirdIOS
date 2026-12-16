@@ -17,14 +17,21 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
 
     private let groundHeight: CGFloat = 118
     private let frogRadius: CGFloat = 18
-    private let pipeSpeed: CGFloat = 190
+    private let worldGravity: CGFloat = -7.5
+    private let initialPipeSpeed: CGFloat = 95
+    private let maxPipeSpeed: CGFloat = 240
+    private let speedAcceleration: CGFloat = 2.4
+    private let speedRampStartScore = 5
+    private let minPipeSpacing: CGFloat = 240
+    private let maxPipeSpacing: CGFloat = 290
     private let pipeGap: CGFloat = 176
     private let pipeWidth: CGFloat = 68
-    private let tapImpulse: CGFloat = 280
+    private let tapImpulse: CGFloat = 250
     private let holdClimbDelay: CGFloat = 0.08
-    private let holdClimbStart: CGFloat = 260
-    private let holdClimbRamp: CGFloat = 520
-    private let maxRiseSpeed: CGFloat = 780
+    private let holdClimbStart: CGFloat = 200
+    private let holdClimbRamp: CGFloat = 360
+    private let maxRiseSpeed: CGFloat = 520
+    private let maxFallSpeed: CGFloat = -290
 
     private var phase: Phase = .ready
     private var score = 0
@@ -32,13 +39,14 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
     private var scoreLabel: SKLabelNode!
     private var messageLabel: SKLabelNode!
     private var bestLabel: SKLabelNode!
-    private var lastSpawnTime: TimeInterval = 0
+    private var currentPipeSpeed: CGFloat = 95
+    private var distanceSinceLastSpawn: CGFloat = 0
     private var lastUpdateTime: TimeInterval = 0
     private var isHolding = false
     private var holdElapsed: CGFloat = 0
 
-    private var frogRestY: CGFloat {
-        groundHeight + frogRadius + 2
+    private var frogStartY: CGFloat {
+        (groundHeight + size.height) * 0.5
     }
 
     private var bestScore: Int {
@@ -50,7 +58,7 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         view.isMultipleTouchEnabled = false
         backgroundColor = SKColor(red: 0.18, green: 0.32, blue: 0.22, alpha: 1)
         physicsWorld.contactDelegate = self
-        physicsWorld.gravity = CGVector(dx: 0, dy: -18)
+        physicsWorld.gravity = CGVector(dx: 0, dy: worldGravity)
         if frog == nil {
             setupOnce()
             resetRound(showReady: true)
@@ -94,20 +102,40 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
             applyHoldClimb(to: body)
         }
 
-        let tilt = min(max(body.velocity.dy / 480, -1), 1) * 0.28
+        let tilt = min(max(body.velocity.dy / 340, -1), 1) * 0.28
         frog.zRotation = tilt
 
-        if lastSpawnTime == 0 {
-            lastSpawnTime = currentTime
-        } else if currentTime - lastSpawnTime >= 1.45 {
-            lastSpawnTime = currentTime
+        guard dt > 0 else { return }
+
+        if score >= speedRampStartScore {
+            currentPipeSpeed = min(maxPipeSpeed, currentPipeSpeed + speedAcceleration * dt)
+        }
+        let stepDistance = currentPipeSpeed * dt
+
+        enumerateChildNodes(withName: "pipes") { node, _ in
+            node.position.x -= stepDistance
+            if node.position.x < -(self.pipeWidth + 40) {
+                node.removeFromParent()
+            }
+        }
+
+        distanceSinceLastSpawn += stepDistance
+        let speedProgress = (currentPipeSpeed - initialPipeSpeed) / (maxPipeSpeed - initialPipeSpeed)
+        let targetSpacing = minPipeSpacing + (maxPipeSpacing - minPipeSpacing) * speedProgress
+        if distanceSinceLastSpawn >= targetSpacing {
+            distanceSinceLastSpawn = 0
             spawnPipes()
         }
     }
 
     override func didSimulatePhysics() {
-        guard phase == .playing, isHolding, let body = frog.physicsBody else { return }
-        applyHoldClimb(to: body)
+        guard phase == .playing, let body = frog.physicsBody else { return }
+        if isHolding {
+            applyHoldClimb(to: body)
+        }
+        if body.velocity.dy < maxFallSpeed {
+            body.velocity = CGVector(dx: 0, dy: maxFallSpeed)
+        }
     }
 
     func didBegin(_ contact: SKPhysicsContact) {
@@ -141,7 +169,8 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         enumerateChildNodes(withName: "pipes") { node, _ in
             node.removeFromParent()
         }
-        lastSpawnTime = 0
+        currentPipeSpeed = initialPipeSpeed
+        distanceSinceLastSpawn = 0
         lastUpdateTime = 0
         isHolding = false
         holdElapsed = 0
@@ -150,12 +179,13 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         scoreLabel.text = "0"
         bestLabel.text = "Best \(bestScore)"
         frog.removeAction(forKey: "idle")
-        frog.position = CGPoint(x: size.width * 0.30, y: frogRestY)
+        frog.setScale(1)
+        frog.position = CGPoint(x: size.width * 0.30, y: frogStartY)
         frog.zRotation = 0
         frog.physicsBody?.velocity = .zero
         frog.physicsBody?.angularVelocity = 0
-        frog.physicsBody?.isDynamic = true
-        physicsWorld.gravity = CGVector(dx: 0, dy: -18)
+        frog.physicsBody?.isDynamic = !showReady
+        physicsWorld.gravity = CGVector(dx: 0, dy: worldGravity)
         physicsWorld.speed = 1
 
         if showReady {
@@ -163,7 +193,7 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
             messageLabel.text = "Tap to hop\nHold to jump higher"
             messageLabel.isHidden = false
             bestLabel.isHidden = false
-            startIdleCrouch()
+            startIdleHover()
         }
     }
 
@@ -172,8 +202,10 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         messageLabel.isHidden = true
         bestLabel.isHidden = true
         frog.removeAction(forKey: "idle")
+        frog.setScale(1)
         frog.physicsBody?.isDynamic = true
-        lastSpawnTime = 0
+        currentPipeSpeed = initialPipeSpeed
+        distanceSinceLastSpawn = 120
     }
 
     private func endRound() {
@@ -181,17 +213,13 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         isHolding = false
         holdElapsed = 0
         physicsWorld.speed = 0
-        lastSpawnTime = 0
-        enumerateChildNodes(withName: "pipes") { node, _ in
-            node.removeAllActions()
-        }
 
         if score > bestScore {
             bestScore = score
         }
         bestLabel.text = "Best \(bestScore)"
         bestLabel.isHidden = false
-        messageLabel.text = "Game over\nTap to retry"
+        messageLabel.text = "You Suck\nTap to retry"
         messageLabel.isHidden = false
         UINotificationFeedbackGenerator().notificationOccurred(.error)
     }
@@ -200,7 +228,7 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         guard let body = frog.physicsBody else { return }
         isHolding = true
         holdElapsed = 0
-        body.velocity = CGVector(dx: 0, dy: max(body.velocity.dy, 120))
+        body.velocity = CGVector(dx: 0, dy: max(body.velocity.dy, 110))
         body.applyImpulse(CGVector(dx: 0, dy: tapImpulse))
         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
     }
@@ -214,13 +242,13 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         }
     }
 
-    private func startIdleCrouch() {
+    private func startIdleHover() {
         frog.removeAction(forKey: "idle")
-        let crouch = SKAction.sequence([
-            SKAction.scaleX(to: 1.06, y: 0.92, duration: 0.45),
-            SKAction.scaleX(to: 1.0, y: 1.0, duration: 0.45)
-        ])
-        frog.run(.repeatForever(crouch), withKey: "idle")
+        let up = SKAction.moveBy(x: 0, y: 7, duration: 0.45)
+        up.timingMode = .easeInEaseOut
+        let down = SKAction.moveBy(x: 0, y: -7, duration: 0.45)
+        down.timingMode = .easeInEaseOut
+        frog.run(.repeatForever(.sequence([up, down])), withKey: "idle")
     }
 
     private func spawnPipes() {
@@ -256,13 +284,6 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         pair.addChild(sensor)
         pair.position = CGPoint(x: size.width + pipeWidth, y: 0)
         addChild(pair)
-
-        let distance = size.width + pipeWidth * 2 + 40
-        let duration = TimeInterval(distance / pipeSpeed)
-        pair.run(.sequence([
-            .moveBy(x: -distance, y: 0, duration: duration),
-            .removeFromParent()
-        ]))
     }
 
     private func makeReed(height: CGFloat, capAtBottom: Bool) -> SKNode {
